@@ -292,7 +292,8 @@ def parse(codigo, pag, texto, n, ref):
         return []
     expte = (re.search(r'\b([A-Z]{2,3}-\s?\d{3,}-\s?[A-Z]-\s?\d{2,})\b', t[:1500])
              or re.search(r'(?:Expte\.?|Expediente)\s*(?:N[°ºo]\.?\s*)?:?\s*([A-Z]{0,3}-?\d[\w/.-]{2,})', t[:1500]))
-    t = PARTES.sub(' (carátula omitida)', CARATULA.sub(r'\1(carátula omitida)', t))
+    t = CARATULA.sub(r'\1(carátula omitida)', t)
+    t = PARTES.sub(' (carátula omitida)', t[:1200]) + t[1200:]   # 'X c/ Y s/ Z' suelto: solo en el encabezado ('c/ chaveta')
     circ = re.search(r'\b(primera|segunda|tercera|cuarta|i|ii|iii|iv)\s+circunscripci', norm(t))
     juzgado = re.search(r'((?:Juzgado|JUZGADO|Unidad\s+Jurisdiccional|UNIDAD\s+JURISDICCIONAL|C[áa]mara|Unidad\s+Procesal)'
                         r'[^,.;()]{0,90})', t)
