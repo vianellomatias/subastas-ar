@@ -149,27 +149,25 @@ def test_rionegro_edictos():
     from datetime import date
     from scraper import rionegro
     pie = rionegro.edictos([(122, leer('rn_remates_pie.txt'))])
-    assert [(n, p) for n, p, _ in pie] == [('23146', 122), ('23160', 122)]
-    casa = rionegro.parse(*pie[0], 6540, date(2026, 11, 5))
-    assert len(casa) == 1
-    c = casa[0]
-    assert c['start'] == '2026-11-16T11:00:00-03:00' and c['zona'] == 'Bariloche' and c['cat'] == 'Inmuebles'
-    assert (c['price'], c['cur'], c['sena'], c['comision']) == (207761.23, 'USD', '8 %', '3 %')
-    assert c['lugar'] == 'calle Palacios 156, local 7 de San Carlos de Bariloche'
-    assert c['title'].startswith('El inmueble ubicado en calle Rolando 1153') and c['code'] == 'Expte. BA-16902-C-0000'
-    assert c['auctioneer'] == 'Natalia Braunstein' and c['url'].endswith('6540.pdf#page=122')
-    todo = ' '.join([c['title'], c['desc'], *c['notes']]).upper()
-    assert 'LECOULTRE' not in todo and 'MARTIN, PAOLA' not in todo          # sin nombres de las partes
-    assert any('domicilio' in n for n in c['notes']) and any('Seña 8%' in n for n in c['notes'])
-    lotes = rionegro.parse(*pie[1], 6540, date(2026, 11, 5))
-    assert [(l['lot'], l['price'], l['price_label'], l['cat']) for l in lotes] == [
-        ('Lote 1', 150000.0, 'Base', 'Herramientas'), ('Lote 2', 900000.0, 'Base', 'Maquinaria industrial'),
-        ('Lote 3', None, 'Sin base', 'Electro y hogar')]
-    assert {l['start'] for l in lotes} == {'2026-12-10T09:00:00-03:00'} and lotes[0]['zona'] == 'Viedma'
-    assert 'GOMEZ' not in ' '.join(n for l in lotes for n in l['notes']).upper()
-    cabeza = rionegro.edictos([(98, leer('rn_remates_cabeza.txt'))])
-    assert [n for n, _, _ in cabeza] == ['23150']
-    auto, = rionegro.parse(*cabeza[0], 6541, date(2026, 11, 9))
-    assert auto['start'] == '2026-12-05T10:00:00-03:00' and auto['price_label'] == 'Sin base'
-    assert auto['zona'] == 'Cipolletti' and auto['cat'] == 'Autos y camionetas' and auto['lugar'] == 'Fernández Oro 120 de Cipolletti'
-    assert 'PEREZ' not in ' '.join([auto['desc'], *auto['notes']]).upper()
+    assert [(c, p) for c, p, _ in pie] == [('5-2026-002748', 122), ('5-2026-002645', 122), (None, 122)]
+    casa, = rionegro.parse(*pie[0], 6540, date(2026, 11, 5))
+    assert casa['id'] == 'rn-5-2026-002748-1' and casa['start'] == '2026-11-16T11:00:00-03:00'
+    assert (casa['zona'], casa['cat'], casa['code']) == ('Bariloche', 'Inmuebles', 'Expte. BA-16902-C-0000')
+    assert (casa['price'], casa['cur'], casa['sena'], casa['comision']) == (207761.23, 'USD', '8 %', '3 %')
+    assert casa['lugar'] == 'Palacios 156, local 7, San Carlos de Bariloche' and casa['auctioneer'] == 'Natalia Braunstein'
+    assert casa['title'].startswith('El inmueble está ubicado en calle Rolando N° 1153') and casa['url'].endswith('6540.pdf#page=122')
+    assert any('domicilio' in n for n in casa['notes']) and any('sin limitación' in n for n in casa['notes'])
+    pomona = rionegro.parse(*pie[1], 6536, date(2026, 10, 22))
+    assert [(l['lot'], l['price'], l['zona']) for l in pomona] == [('Lote 1', 141097767.75, 'Pomona'), ('Lote 2', 99000000.0, 'Pomona')]
+    assert pomona[0]['title'] == 'Inmueble Parcela 04 Manzana 983 con terreno de 15,89mts de frente. Ocupado por el Hospital de Pomona'
+    assert (pomona[0]['sena'], pomona[0]['comision'], pomona[0]['start']) == ('10 %', '3 %', '2026-11-04T11:30:00-03:00')
+    assert rionegro.parse(*pie[2], 6542, date(2026, 11, 12)) == []          # venta privada por prenda: no es judicial
+    cabeza = rionegro.edictos([(62, leer('rn_remates_cabeza.txt'))])
+    regina = rionegro.parse(*cabeza[0], 6536, date(2026, 10, 22))
+    assert [(l['lot'], l['price'], l['zona'], l['cat']) for l in regina] == [
+        ('Lote A', 366265726.8, 'Chichinales', 'Campos y rurales'), ('Lote B', 791468073.29, 'Villa Regina', 'Campos y rurales')]
+    assert regina[0]['start'] == '2026-11-03T10:30:00-03:00' and regina[0]['code'] == 'Expte. VR-00549-C-2024'
+    assert regina[0]['lugar'] == 'local sito en calle Rivadavia nº 207 de la ciudad de Villa Regina'
+    todo = ' '.join(' '.join([l['title'], l['desc'], *l['notes']]) for l in [casa, *pomona, *regina])
+    for dato in ['Lecoultre', 'Paola', 'Laborda', 'Pérez', '12.345.678', 'Cicive', 'Cecive', 'Mauro', 'Zapata', 'DNI']:
+        assert dato not in todo, dato                                       # sin nombres de las partes ni documentos

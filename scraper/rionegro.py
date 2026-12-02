@@ -1,8 +1,11 @@
 """Remates judiciales de Río Negro: edictos de la sección REMATES del Boletín Oficial provincial (PDF).
 
 La provincia no tiene portal de subastas: los remates son presenciales y salen por edicto, en texto libre y
-sin fotos. Cada edición se descarga una sola vez; se guarda el texto de la sección y en cada corrida se vuelve
-a interpretar (así una mejora del parser se aplica también a lo ya leído).
+sin fotos. Cada edición se descarga una sola vez y se guarda el texto de la sección; en cada corrida se vuelve
+a interpretar, así una mejora del lector se aplica también a lo ya leído.
+
+Del edicto solo se publica lo que hace al remate (el bien, fecha, lugar, base y condiciones): la carátula,
+los documentos y las oraciones sobre las personas (partes, titulares, ocupantes) se descartan.
 """
 import hashlib
 import io
@@ -14,8 +17,10 @@ from . import red
 from .common import cat_from_text, clean, currency, iso, money, norm
 
 URL = 'https://rionegro.gov.ar/download/boletin/{}.pdf'
-INICIO = 6534  # edición de fines de octubre de 2026: desde acá se busca la primera vez
-GUARDAR_DIAS = 75  # texto de ediciones guardado en caché
+INICIO = 6534      # edición de fines de octubre de 2026: desde acá se busca la primera vez
+VERSION = 2        # formato de la caché; si cambia, se vuelven a leer las ediciones
+GUARDAR_DIAS = 75  # días que se guarda el texto de cada edición
+MUCHOS_LOTES = 12  # más que esto (quiebras con cientos de lotes): un solo aviso con la lista adentro
 log = logging.getLogger('rionegro')
 
 MESES = {m: i + 1 for i, m in enumerate(['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
@@ -23,47 +28,71 @@ MESES = {m: i + 1 for i, m in enumerate(['enero', 'febrero', 'marzo', 'abril', '
 CIRC = {'primera': 'Viedma', 'segunda': 'General Roca', 'tercera': 'Bariloche', 'cuarta': 'Cipolletti',
         'i': 'Viedma', 'ii': 'General Roca', 'iii': 'Bariloche', 'iv': 'Cipolletti'}
 ORDINAL = {'i': 'Primera', 'ii': 'Segunda', 'iii': 'Tercera', 'iv': 'Cuarta'}
-# localidades de Río Negro (forma normalizada -> nombre a mostrar), de más específica a más general
-LOCALIDADES = [(norm(k), v) for k, v in [
-    ('San Carlos de Bariloche', 'Bariloche'), ('Bariloche', 'Bariloche'), ('Dina Huapi', 'Dina Huapi'),
-    ('El Bolsón', 'El Bolsón'), ('Ingeniero Jacobacci', 'Ingeniero Jacobacci'), ('Jacobacci', 'Ingeniero Jacobacci'),
-    ('Pilcaniyeu', 'Pilcaniyeu'), ('Comallo', 'Comallo'), ('Ñorquinco', 'Ñorquinco'), ('Maquinchao', 'Maquinchao'),
-    ('Los Menucos', 'Los Menucos'), ('Sierra Colorada', 'Sierra Colorada'), ('Valcheta', 'Valcheta'),
-    ('General Roca', 'General Roca'), ('Gral. Roca', 'General Roca'), ('Villa Regina', 'Villa Regina'),
-    ('Ingeniero Huergo', 'Ingeniero Huergo'), ('Cervantes', 'Cervantes'), ('Mainqué', 'Mainqué'),
-    ('Chichinales', 'Chichinales'), ('Allen', 'Allen'), ('Fernández Oro', 'Fernández Oro'), ('Cipolletti', 'Cipolletti'),
-    ('Cinco Saltos', 'Cinco Saltos'), ('Campo Grande', 'Campo Grande'), ('Contralmirante Cordero', 'Contralmirante Cordero'),
-    ('Barda del Medio', 'Barda del Medio'), ('Catriel', 'Catriel'), ('Choele Choel', 'Choele Choel'),
-    ('Luis Beltrán', 'Luis Beltrán'), ('Lamarque', 'Lamarque'), ('Chimpay', 'Chimpay'), ('Coronel Belisle', 'Coronel Belisle'),
-    ('Darwin', 'Darwin'), ('Pomona', 'Pomona'), ('Río Colorado', 'Río Colorado'), ('General Conesa', 'General Conesa'),
-    ('Guardia Mitre', 'Guardia Mitre'), ('San Antonio Oeste', 'San Antonio Oeste'), ('Las Grutas', 'Las Grutas'),
-    ('Sierra Grande', 'Sierra Grande'), ('Viedma', 'Viedma'), ('Roca', 'General Roca')]]
+LOCALIDADES = [(re.sub(r'[^a-z0-9]+', ' ', norm(k)).strip(), v) for k, v in [   # de más específica a más general
+    ('San Carlos de Bariloche', 'Bariloche'), ('S.C. de Bariloche', 'Bariloche'), ('Bariloche', 'Bariloche'),
+    ('Dina Huapi', 'Dina Huapi'), ('El Bolsón', 'El Bolsón'), ('Ingeniero Jacobacci', 'Ingeniero Jacobacci'),
+    ('Jacobacci', 'Ingeniero Jacobacci'), ('Pilcaniyeu', 'Pilcaniyeu'), ('Comallo', 'Comallo'), ('Ñorquinco', 'Ñorquinco'),
+    ('Maquinchao', 'Maquinchao'), ('Los Menucos', 'Los Menucos'), ('Sierra Colorada', 'Sierra Colorada'),
+    ('Valcheta', 'Valcheta'), ('General Roca', 'General Roca'), ('Gral. Roca', 'General Roca'),
+    ('Villa Regina', 'Villa Regina'), ('Ingeniero Huergo', 'Ingeniero Huergo'), ('Cervantes', 'Cervantes'),
+    ('Mainqué', 'Mainqué'), ('Chichinales', 'Chichinales'), ('Allen', 'Allen'), ('Fernández Oro', 'Fernández Oro'),
+    ('Cipolletti', 'Cipolletti'), ('Cinco Saltos', 'Cinco Saltos'), ('Campo Grande', 'Campo Grande'),
+    ('Contralmirante Cordero', 'Contralmirante Cordero'), ('Barda del Medio', 'Barda del Medio'), ('Catriel', 'Catriel'),
+    ('Choele Choel', 'Choele Choel'), ('Luis Beltrán', 'Luis Beltrán'), ('Lamarque', 'Lamarque'), ('Chimpay', 'Chimpay'),
+    ('Coronel Belisle', 'Coronel Belisle'), ('Darwin', 'Darwin'), ('Pomona', 'Pomona'), ('Río Colorado', 'Río Colorado'),
+    ('General Conesa', 'General Conesa'), ('Guardia Mitre', 'Guardia Mitre'), ('San Antonio Oeste', 'San Antonio Oeste'),
+    ('Las Grutas', 'Las Grutas'), ('Sierra Grande', 'Sierra Grande'), ('Viedma', 'Viedma'),
+    ('SAO', 'San Antonio Oeste')]]   # así figura el juzgado de San Antonio Oeste
 
-FECHA = re.compile(r'\(?(\d{1,2})\)?\s+de\s+(' + '|'.join(MESES) + r')(?:\s+(?:de|del)\s+(\d\.?\d{3}|(?:corriente|presente)\s+año))?')
+# separadores entre edictos: el adorno "-–—•—–-" y el número "Edicto Nº 23146"
+SEPARADOR = re.compile(r'[-–—]+\s*•\s*[-–—]+-?|Edicto\s+N[°ºo]\s*\d+')
+CODIGO = re.compile(r'^\s*(\d-20\d\d-\d{5,7})\b')     # código del edicto en el Poder Judicial: '5-2026-002965'
+JUDICIAL = re.compile(r'juzgado|unidad\s+(?:jurisdiccional|procesal)|c[aá]mara|circunscripci', re.I)
+FECHA = re.compile(r'\(?(\d{1,2})\)?\s+de\s+(' + '|'.join(MESES) +
+                   r')(?:\s+(?:de|del)\s+(?:ano\s+)?(\d\.?\d{3}|(?:corriente|presente)\s+ano))?')  # sobre texto sin acentos
 FECHA_NUM = re.compile(r'\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})\b')
 HORA = re.compile(r'a\s+las\s+(\d{1,2})(?:[:.,](\d{2}))?\s*(?:hs\b|hs\.|horas|hrs|h\b)')
-VERBO = re.compile(r'(?:rematar[aá]|subastar[aá]|sacar[aá]\s+a\s+(?:remate|subasta)|se\s+rematar[aá]|se\s+subastar[aá]'
-                   r'|remate|subasta)', re.I)
+NO_ES_EL_REMATE = re.compile(r'(?:exhibi|visita|consulta|informe|constataci|mandamiento|certificado|desde|hasta'
+                             r'|fecha(?!\s+de(?:l)?\s+(?:remate|subasta)))[^.]{0,60}$')
+VERBO = re.compile(r'\b(?:rematar|subastar)\w*|\b(?:remate|subasta)\b', re.I)
 BIEN = re.compile(r'\b(?:el|la|los|las|del|un|una|dos|tres|cuatro|cinco|\d+)\s+(?:siguientes?\s+(?:bien(?:es)?|inmuebles?)'
                   r'|bien(?:es)?(?:\s+(?:muebles?|inmuebles?))?|inmuebles?|automotor(?:es)?|autom[oó]vil|veh[ií]culos?(?:\s+automotor)?'
                   r'|camioneta|cami[oó]n|motocicleta|moto|tractor|acoplado|rodados?|terreno|lote\s+de\s+terreno|departamento'
-                  r'|casa|vivienda|local|chacra|campo|fracci[oó]n|derechos|parte\s+indivisa|\d+\s*%)\b', re.I)
-FIN_BIEN = re.compile(r'\.?\s*(?=\b(?:Base|BASE|Condiciones|CONDICIONES|Se[ñn]a|SE[ÑN]A|Comisi[oó]n|COMISI[OÓ]N'
-                      r'|El\s+comprador|La\s+compradora|El\s+adquirente|Quien\s+resulte|Exhibici[oó]n|EXHIBICI[OÓ]N'
-                      r'|Visitas?|Deudas|Publ[ií]quese|Para\s+consultas|Informes|Edicto\s+N)\b)')
-NOTA = re.compile(r'se[ñn]a|comisi[oó]n|sellado|impuesto|\biva\b|domicilio|ocupad|deuda|expensa|tasas|compra en comisi'
-                  r'|cesi[oó]n|exhibi|visit|saldo|plazo|contado|mejor postor|base|gravamen|honorario|aporte', re.I)
-LOTE = re.compile(r'\bLote\s*(?:N[°ºo]\.?\s*)?(\d+)\s*[:.\-–)]|(?<![(\d])\b(\d{1,2})\s*(?:ro|do|er|to|mo|vo|no|°|º)?\)', re.I)
-# carátula ("X c/ Y s/ ejecución"): nombra a las partes, no se guarda
+                  r'|casa|vivienda|local|chacra|campo|fracci[oó]n|derechos|parte\s+indivisa)\b|\b(?:el|un)\s+\d+(?:[.,]\d+)?\s*%', re.I)
+_CLAVES = (r'(?:Base|BASE|Condiciones|CONDICIONES|Se[ñn]a|SE[ÑN]A|Comisi[oó]n|COMISI[OÓ]N|Honorarios?|El\s+comprador'
+           r'|La\s+compradora|El\s+adquirente|Quien\s+resulte|Exhibici[oó]n|EXHIBICI[OÓ]N|Visitas?|Deudas|DEUDAS'
+           r'|Grav[aá]menes|GRAV[AÁ]MENES|Inhibiciones|Embargos?|Restricciones|Lugar\s+y\s+fecha|Publ[ií]quese'
+           r'|Para\s+consultas|Informes|Edicto\s+N)\b')
+# fin de la descripción del bien: una de esas palabras al empezar una oración o seguida de ':' (en listas de lotes en
+# mayúsculas, 'BASE DE HORMIGÓN' no corta)
+FIN_BIEN = re.compile(r'(?:[.;]\s*[-–]?\s*|\s[-–]\s)(?=' + _CLAVES + r')|\s(?=' + _CLAVES + r'\s*:)')
+# con varios lotes, cada uno trae sus deudas y su base: la lista termina recién en las condiciones generales
+_GLOBALES = _CLAVES.replace('Base|BASE|', '').replace('|Deudas|DEUDAS', '')
+FIN_LISTA = re.compile(r'(?:[.;]\s*[-–]?\s*|\s[-–]\s)(?=' + _GLOBALES + r')|\s(?=' + _GLOBALES + r'\s*:)')
+LOTE = re.compile(r'\bLote\s*(?:N[°ºo]\.?\s*)?(\d+)\s*[:.\-–)]'
+                  r'|(?<![(\d])\b(\d{1,2})\s*(?:ro|do|er|to|mo|vo|no|°|º)?\)(?=\s*[A-Za-zÁÉÍÓÚ])'
+                  r'|(?<![\w(])([A-H])\)\s+(?=[A-ZÁÉÍÓÚ])', re.I)
+# carátula ("X c/ Y s/ ejecución"), documentos y oraciones sobre personas: no se publican
 CARATULA = re.compile(r'(autos?\s*(?:caratulados?)?\s*:?\s*)(?:[«"“”][^«»"“”]{3,250}[»"“”]'
-                      r'|[^()]{3,200}?\s[Cc]/\s*.{3,200}?\s[Ss]/\s*[^,;(]{3,150})', re.I)
-PARTES = re.compile(r'[A-ZÁÉÍÓÚÑ][^;:()«»"“”]{2,120}?\s+[Cc]/\s*[^;()«»"“”]{3,160}?\s+[Ss]/\s*[^,;()«»"“”]{3,120}')
-FIRMA = re.compile(r'(?:Publ[ií]quese|Firmado|Fdo\.|Dra?\.\s+[A-ZÁÉÍÓÚ][\w]+\s+[A-ZÁÉÍÓÚ]|Secretari[oa]\b)')
-# la oración del anuncio (juzgado, martillero, día y lugar) ya va en los datos de la ficha
-ANUNCIO = re.compile(r'comunica|hace\s+saber|(?:rematar[aá]|subastar[aá]).{0,200}?\d{1,2}\s+de\s+[a-z]+|'
-                     r'(?:rematar[aá]|subastar[aá]).{0,200}?\d{1,2}/\d{1,2}', re.I)
-ABREV = re.compile(r'\b(Dra?|Sra?|Nro|N[°º]|Expte|Art|Pcia|Prov|Bs|As|Mat|Gral|Ing|Av|Tel|Lic|Cdor|Esc|S\.A|S\.R\.L|Mz|Sec|Dpto|Mod)\.\s')
-BASE_EN_TITULO = re.compile(r',?\s*(?:con\s+)?base\s*(?:de\s*)?(?:U\$S|US\$|u\$s|\$)\s*[\d.,]+|,?\s*sin\s+base', re.I)
+                      r'|[^()]{3,200}?\s[Cc]/\s*.{3,200}?\s[Ss]/\s*[^,;.(]{3,150})', re.I)
+PARTES = re.compile(r'[A-ZÁÉÍÓÚÑ][^;:()«»"“”]{2,120}?\s+[Cc]/\s*[^;()«»"“”]{3,160}?\s+[Ss]/\s*[^,;.()«»"“”]{3,120}')
+DOC = re.compile(r'\b(?:D\.?\s?N\.?\s?I|L\.?\s?[CE]|CUI[TL]|C\.U\.I\.[TL])\.?\s*:?\s*(?:N[°ºo]\.?\s*|nro\.?\s*)?\d[\d.\-]{4,12}\d', re.I)
+TITULAR = re.compile(r'\s*,?\s*(?:de\s+)?(?:propiedad|titularidad)\s+de\s+[^.;]*?(?=[.;]|$)', re.I)
+PRIVADO = re.compile(r'\b(?:actor|actora|demandad|ejecutad|inhibici|apoderad|vive|viven|reside|titular)\w*|\bc/\s', re.I)
+NOMBRE = re.compile(r'[A-ZÁÉÍÓÚ][a-záéíóúñ]+,?\s+[A-ZÁÉÍÓÚ][a-záéíóúñ]+')
+# oraciones para "Para tener en cuenta"
+NOTA = re.compile(r'se[ñn]a|comisi[oó]n|sellado|impuesto|\biva\b|domicilio|ocupad|deuda|expensa|tasas|compra en comisi'
+                  r'|cesi[oó]n|exhibi|visit|saldo|plazo|contado|mejor postor|base|honorario|aporte|postor', re.I)
+ANUNCIO = re.compile(r'comunica|hace\s+saber|(?:rematar|subastar)\w*.{0,200}?\d{1,2}\s+de\s+[a-záéíóú]+'
+                     r'|(?:rematar|subastar)\w*.{0,200}?\d{1,2}/\d{1,2}', re.I)
+FIRMA = re.compile(r'Publ[ií]quese|Firmado|Fdo\.|Secretari[oa]\b|Coordinador')
+LISTA = re.compile(r'\bLote\s*\d+\s*[):]|\b\d+\s*(?:ro|do|er|to)\)|^\s*\d+\)', re.I)
+# abreviaturas que no cortan oraciones: el punto se cambia por '․' (U+2024) mientras se separa
+ABREV = re.compile(r'\b(Dra?|Sra?|Nro|N[°º]|Expte|Art|Pcia|Prov|Bs|As|Mat|Gral|Ing|Av|Tel|Lic|Cdor|Esc|S\.A|S\.R\.L'
+                   r'|Mz|Mza|Sec|Dpto|Mod|Km|Pte|Lte|Inc|Cel)\.(?=\s)')
+BASE_EN_TITULO = re.compile(r',?\s*(?:con\s+)?base\s*(?:de\s*)?:?\s*(?:U\$S|US\$|u\$s|\$)\s*[\d.,]+|,?\s*sin\s+base', re.I)
+INTRO = re.compile(r'^(?:del?|de\s+l[oa]s?)\s+(?:siguientes?\s+)?(?=bien|inmueble)|^(?:el|los)\s+(?:inmuebles?|bien(?:es)?)\s+que\s+'
+                   r'se\s+detalla[n]?\s+a\s+continuaci[oó]n[^.]*\.\s*', re.I)
 
 
 def boletin(n):
@@ -81,17 +110,17 @@ def fecha_boletin(texto):
 
 
 def seccion(pdf):
-    """Fecha de la edición y texto de la sección REMATES como [(página, texto)]. El sumario da la página."""
+    """Fecha de la edición y páginas de la sección REMATES [(página, texto)]. El sumario dice dónde empieza y termina."""
     from pypdf import PdfReader
     pags = PdfReader(io.BytesIO(pdf)).pages
     sumario = '\n'.join(pags[i].extract_text() or '' for i in range(min(3, len(pags))))
     fecha = fecha_boletin(sumario)
     m = re.search(r'REMATES[\s.·…_]{2,}(\d{1,3})\b', sumario)
     if not m:
-        log.info('  sin remates en el sumario%s', ' (aunque la palabra aparece)' if 'REMATES' in sumario else '')
         return fecha, []
     desde, out = int(m.group(1)), []
-    for i in range(desde - 1, min(desde + 10, len(pags))):
+    siguiente = min([int(x) for x in re.findall(r'\.{2,}\s*(\d{1,3})\b', sumario) if int(x) > desde] or [desde + 10])
+    for i in range(desde - 1, min(siguiente, desde + 15, len(pags))):
         t = limpiar_pagina(pags[i].extract_text() or '', fecha)
         if i == desde - 1:
             k = re.search(r'^\s*REMATES\s*$', t, re.M)
@@ -113,8 +142,7 @@ def limpiar_pagina(t, fecha=None):
 
 
 def sin_encabezado(t, fecha):
-    """A veces el número de página y la fecha de la edición quedan sueltos en medio del texto: '... en 47 19 de octubre
-    de 2026 calle Urquiza ...'."""
+    """El número de página y la fecha de la edición a veces quedan sueltos en el texto: 'en 47 19 de octubre de 2026 calle'."""
     if fecha:
         mes = [k for k, v in MESES.items() if v == fecha.month][0]
         t = re.sub(r'\b\d{1,3}\s+0?%d\s+de\s+%s\s+de\s+%d\b' % (fecha.day, mes, fecha.year), ' ', t, flags=re.I)
@@ -122,48 +150,47 @@ def sin_encabezado(t, fecha):
 
 
 def edictos(paginas):
-    """Separa la sección en edictos: [(número de edicto o None, página, texto)]."""
-    marcas = []
-    texto = ''
+    """Separa la sección en edictos: [(código del edicto o None, página, texto)]."""
+    texto, marcas = '', []
     for pag, t in paginas:
         marcas.append((len(texto), pag))
         texto += t + '\n'
-    pagina = lambda pos: max(p for x, p in marcas if x <= pos) if marcas else None
-    partes = re.split(r'(Edicto\s+N[°ºo]\s*\d+)', texto)
-    if len(partes) > 1:
-        num = lambda s: re.search(r'\d+', s).group()
-        if len(partes[0].strip()) > 150:  # el número va al pie de cada edicto
-            pares, pos, out = [(partes[i + 1], partes[i]) for i in range(0, len(partes) - 1, 2)], 0, []
-        else:                             # el número encabeza cada edicto
-            pares, pos, out = [(partes[i], partes[i + 1]) for i in range(1, len(partes) - 1, 2)], len(partes[0]), []
-        for marca, cuerpo in pares:
-            k = texto.find(cuerpo, pos)
-            out.append((num(marca), pagina(max(k, 0)), cuerpo))
-            pos = max(k, pos) + len(cuerpo)
-        return [e for e in out if len(e[2].strip()) > 120 and es_remate(e[2])]
-    t = texto.strip()
-    return [(None, paginas[0][0], t)] if len(t) > 120 and es_remate(t) else []
+    out, pos = [], 0
+    for m in list(SEPARADOR.finditer(texto)) + [None]:
+        fin = m.start() if m else len(texto)
+        cuerpo = texto[pos:fin].strip()
+        if len(cuerpo) > 120 and re.search(r'rematar|subastar|subasta|remate', norm(cuerpo)):
+            codigo = CODIGO.match(cuerpo)
+            inicio = texto.find(cuerpo[:40], pos)
+            out.append((codigo.group(1) if codigo else None, max(p for x, p in marcas if x <= max(inicio, 0)), cuerpo))
+        pos = m.end() if m else fin
+    return out
 
 
-def es_remate(t):
-    return bool(re.search(r'rematar|subastar|subasta|remate', norm(t)))
+def sin_datos_personales(t):
+    """Saca documentos, titulares y oraciones que nombran personas (partes, ocupantes): el aviso es sobre el bien."""
+    t = TITULAR.sub('', DOC.sub('', t))
+    return ' '.join(o for o in oraciones(t) if not (PRIVADO.search(o) and NOMBRE.search(o)))
+
+
+def oraciones(t):
+    """Oraciones del texto, sin cortar en 'Dra.', 'Nro.', 'Km.' y otras abreviaturas."""
+    t = ABREV.sub('\\1\u2024', t)
+    return [o.replace('\u2024', '.') for o in re.split(r'(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ(-])', t)]
 
 
 def _fecha(t, ref):
-    """Primera fecha con hora después de 'rematará/subastará': datetime o None."""
-    v = VERBO.search(t)
-    desde = v.start() if v else 0
-    cands = []
-    for m in FECHA.finditer(norm(t), desde):
+    """Fecha del remate: la primera fecha seguida de una hora que no sea de exhibición, informes o constataciones."""
+    n, cands = norm(t), []
+    for m in FECHA.finditer(n):
         y = (m.group(3) or '').replace('.', '')
-        y = int(y) if y.isdigit() else ref.year
-        cands.append((m.start(), m.end(), y, MESES[m.group(2)], int(m.group(1))))
-    for m in FECHA_NUM.finditer(t, desde):
+        cands.append((m.start(), m.end(), int(y) if y.isdigit() else ref.year, MESES[m.group(2)], int(m.group(1))))
+    for m in FECHA_NUM.finditer(n):
         y = int(m.group(3))
         cands.append((m.start(), m.end(), y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1))))
     for ini, fin, y, mo, d in sorted(cands):
-        h = HORA.search(norm(t)[fin:fin + 80])
-        if not h:
+        h = HORA.search(n[fin:fin + 80])
+        if not h or NO_ES_EL_REMATE.search(n[max(0, ini - 80):ini]):
             continue
         try:
             f = datetime(y, mo, d, int(h.group(1)), int(h.group(2) or 0))
@@ -175,9 +202,21 @@ def _fecha(t, ref):
     return None, None
 
 
+def _lugar(t, desde):
+    """'... a las 11 hs, en calle Palacios 156, local 7 de San Carlos de Bariloche, al contado ...' -> la dirección."""
+    m = re.match(r'[\s.,]*en\s+(?:el\s+|la\s+)?(.{5,160}?)(?=\.[-–\s]|;|$|,\s*(?:de\s+manera|(?:de\s+)?l[oa]s?\s+siguientes?'
+                 r'|el\s|la\s|los\s|las\s|un\s|una\s)|,?\s+(?:al\s+contado|de\s+contado|sin\s+base|con\s+(?:la\s+|una\s+)?base'
+                 r'|y\s+al\s+mejor|rematar|subastar))', ABREV.sub('\\1\u2024', t[desde:]), re.I)
+    if not m:
+        return None
+    lugar = clean(m.group(1).replace('\u2024', '.'))
+    return 'En el mismo inmueble que se remata' if re.fullmatch(r'mismo\s+inmueble', lugar, re.I) else lugar
+
+
 def _pct(t, palabra):
-    """'8% de seña' o 'seña del 8%' -> '8 %'. Primero el número pegado a la palabra, después la palabra y el número."""
-    m = (re.search(r'(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:en\s+concepto\s+de\s+|de\s+|como\s+|por\s+)?(?:la\s+|el\s+)?' + palabra, t, re.I)
+    """'8% del precio en concepto de seña' o 'seña del 8%' -> '8 %'. Primero el número junto a la palabra."""
+    m = (re.search(r'(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:del\s+(?:precio|valor)\s+)?(?:m[aá]s\s+iva\s+)?(?:en\s+concepto\s+de\s+'
+                   r'|de\s+|como\s+|por\s+)?(?:la\s+|el\s+)?' + palabra, t, re.I)
          or re.search(palabra + r'[^.;%\d]{0,40}?(\d{1,2}(?:[.,]\d+)?)\s*%', t, re.I))
     return m.group(1).replace(',', '.') + ' %' if m else None
 
@@ -191,101 +230,133 @@ def _base(t):
     return None, None, 'Base a confirmar en el edicto'
 
 
+def _base_lote(t, marca):
+    """Base de un lote cuando las condiciones las listan juntas: 'Base: A) ...: $ 366.265.726,80.- B) ...'."""
+    for b in re.finditer(r'\bbase\b', t, re.I):
+        m = re.search(r'(?<![\w(])' + re.escape(marca) + r'\)[^$]{0,160}?((?:U\$S|US\$|u\$s|\$)\s*[\d.]+(?:,\d{1,2})?)',
+                      t[b.end():b.end() + 1500])
+        if m:
+            return money(m.group(1)), currency(m.group(1)), 'Base'
+    return None
+
+
 def _zona(*textos, defecto=None):
-    """Primera localidad de Río Negro nombrada (no cuenta si la sigue un número: 'Fernández Oro 120' es una calle)."""
+    """Primera localidad de Río Negro nombrada como tal: 'calle Viedma 27' o 'Fernández Oro 120' son calles."""
     for t in textos:
         n = ' ' + re.sub(r'[^a-z0-9]+', ' ', norm(t or '')) + ' '
         for k, v in LOCALIDADES:
-            k = re.sub(r'[^a-z0-9]+', ' ', k).strip()
-            for m in re.finditer(r' ' + k + r' (?!\d|n \d|nro|numero)', n):
+            for m in re.finditer(r' ' + k + r' (?!\d|n \d|nro|numero|s n)', n):
                 if not re.search(r'(?:calle|avenida|av|ruta|pasaje|boulevard|bv|diagonal|esquina|y) $', n[:m.start() + 1]):
                     return v
     return defecto
 
 
 def _notas(t, desc):
-    """Oraciones con condiciones (seña, comisión, domicilio, ocupación, exhibición...) para 'Para tener en cuenta'."""
+    """Condiciones del remate (seña, comisión, domicilio, ocupación, exhibición...) para 'Para tener en cuenta'."""
     out = []
-    for s in re.split(r'(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ(-])', ABREV.sub('\\1.\u00a0', t)):  # 'Dra. X' no corta la oración
-        s = s.replace('\u00a0', ' ').strip(' -')
-        if 15 < len(s) and NOTA.search(s) and not FIRMA.search(s) and not ANUNCIO.search(s) \
-                and s.rstrip('.') not in desc and s not in out:   # lo que describe los lotes ya está en cada lote
+    for s in oraciones(t):
+        s = s.strip(' -–')
+        if (15 < len(s) and NOTA.search(s) and not FIRMA.search(s) and not ANUNCIO.search(s) and not PRIVADO.search(s)
+                and not LISTA.search(s) and s.rstrip('.') not in desc and s not in out):
             out.append(s if len(s) <= 260 else s[:257].rsplit(' ', 1)[0] + '…')
     return out[:8]
 
 
-def parse(edicto, pag, texto, n, ref):
-    """Lotes de un edicto, con el resumen del remate. La carátula (nombres de las partes) no se guarda."""
-    t = PARTES.sub(' (carátula omitida)', CARATULA.sub(r'\1(carátula omitida)', clean(sin_encabezado(texto, ref))))
-    t = re.sub(r'^\d-\d{4}-\d{5,7}\s+', '', t)   # código interno del edicto ('5-2026-002581')
-    circ = re.search(r'(primera|segunda|tercera|cuarta|i|ii|iii|iv)\s+circunscripci', norm(t))
+def _marcas(t):
+    """Comienzos de lote en una numeración seguida (1, 2, 3... o A, B, C...): 'Lote 12' catastral suelto no cuenta."""
+    marcas, esperado = [], 1
+    for m in LOTE.finditer(t):
+        if m.group(3) and m.group(3).islower():
+            continue
+        if (int(m.group(1) or m.group(2)) if not m.group(3) else ord(m.group(3)) - 64) == esperado:
+            marcas.append(m)
+            esperado += 1
+    return marcas
+
+
+def _oracion(d):
+    """Primera letra en mayúscula; si casi todo está en mayúsculas ('Un ESCRITORIO RECTANGULAR BLANCO'), en minúsculas."""
+    letras = [ch for ch in d if ch.isalpha()]
+    if letras and sum(ch.isupper() for ch in letras) > 0.4 * len(letras):
+        d = d.lower()
+    return d[:1].upper() + d[1:]
+
+
+def parse(codigo, pag, texto, n, ref):
+    """Lotes de un edicto judicial con el resumen del remate; [] si no es un remate judicial."""
+    t = re.sub(r'^\s*\d-20\d\d-\d{5,7}\s+', '', clean(sin_encabezado(texto, ref)))
+    # solo remates judiciales: las ventas privadas por prenda ('por cuenta y orden de', ley 12.962) se descartan
+    if not (codigo or JUDICIAL.search(t[:400])) or re.search(r'por\s+cuenta\s+y\s+orden|12\.?962|ejecuci[oó]n\s+de\s+prendas',
+                                                            t[:2000], re.I):
+        return []
+    expte = (re.search(r'\b([A-Z]{2,3}-\s?\d{3,}-\s?[A-Z]-\s?\d{2,})\b', t[:1500])
+             or re.search(r'(?:Expte\.?|Expediente)\s*(?:N[°ºo]\.?\s*)?:?\s*([A-Z]{0,3}-?\d[\w/.-]{2,})', t[:1500]))
+    t = PARTES.sub(' (carátula omitida)', CARATULA.sub(r'\1(carátula omitida)', t))
+    circ = re.search(r'\b(primera|segunda|tercera|cuarta|i|ii|iii|iv)\s+circunscripci', norm(t))
     juzgado = re.search(r'((?:Juzgado|JUZGADO|Unidad\s+Jurisdiccional|UNIDAD\s+JURISDICCIONAL|C[áa]mara|Unidad\s+Procesal)'
                         r'[^,.;()]{0,90})', t)
-    if not juzgado and not circ:   # ventas privadas por prenda u otros avisos: no son remates judiciales de la provincia
-        return []
-    expte = (re.search(r'\(([A-Z]{2,3}-\d{3,}-[A-Z]-\d{2,})\)', t)
-             or re.search(r'(?:Expte\.?|Expediente)\s*(?:N[°ºo]\.?\s*)?([A-Z]{0,3}-?\d[\w/.-]{2,})', t))
-    martillero = re.search(r'[Mm]artiller[oa](?:\s+[Pp][úu]blic[oa])?(?:\s+[Nn]acional)?\s+'
-                           r'((?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+|[A-ZÁÉÍÓÚÑ]{2,})(?:\s+(?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+|[A-ZÁÉÍÓÚÑ]{2,})){1,3})', t)
+    martillero = re.search(r'[Mm]artiller[oa](?:\s+[Pp][úu]blic[oa])?(?:\s+[Nn]acional)?\s+(?:designad[oa]\s+en\s+autos\s+)?'
+                           r'((?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+|[A-ZÁÉÍÓÚÑ]{2,})(?:\s+(?:[A-ZÁÉÍÓÚÑ]\.|[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+'
+                           r'|[A-ZÁÉÍÓÚÑ]{2,})){1,3})', t)
     cuando, fin_hora = _fecha(t, ref)
-    lugar = None
-    if fin_hora:  # "... a las 11 hs, en calle Palacios 156, local 7 de San Carlos de Bariloche, al contado ..."
-        m = re.match(r'[\s.,]*en\s+(?:el\s+|la\s+)?(.{5,140}?)(?=\.\s|;|$|,\s*(?:al\s+contado|el\s|la\s|los\s|las\s|un\s'
-                     r'|una\s|sin\s+base|con\s+base|y\s+al\s+mejor))', t[fin_hora:], re.I)
-        lugar = clean(m.group(1)) if m else None
+    lugar = _lugar(t, fin_hora) if fin_hora else None
     v = VERBO.search(t)
     b = BIEN.search(t, v.end() if v else 0)
-    if b:
-        f = FIN_BIEN.search(t, b.end())
-        desc = t[b.start():f.start() if f else b.start() + 900]
-    else:
-        desc = t[:500]
-    desc = clean(desc)[:1200]
+    zona_juzgado = _zona(juzgado.group(1) if juzgado else '', lugar, t, defecto=CIRC.get(circ.group(1)) if circ else None)
+    region = t[b.start():b.start() + 25000] if b else t[:500]
+    marcas = _marcas(region)   # con lotes numerados, la descripción llega hasta las condiciones después del último
+    f = FIN_LISTA.search(region, marcas[-1].end()) if len(marcas) > 1 else FIN_BIEN.search(region)
+    desc = clean(INTRO.sub('', clean(sin_datos_personales(region[:f.start() if f else 1500]))))
     precio, moneda, rotulo = _base(t)
-    sena, comision = _pct(t, r'se[ñn]a'), _pct(t, r'comisi[oó]n')
-    zona = _zona(desc, lugar, defecto=CIRC.get(circ.group(1)) if circ else None)
-    notas = _notas(t, desc)
-    clave = edicto or hashlib.sha1((expte.group(1) if expte else desc[:80]).encode()).hexdigest()[:8]
-    base = {
+    sena = _pct(t, r'se[ñn]a')
+    comision = _pct(t, r'(?:comisi[oó]n|honorarios?)')
+    zona = _zona(desc, defecto=zona_juzgado)
+    notas = _notas(sin_datos_personales(t), desc)
+    clave = codigo or hashlib.sha1((expte.group(1) if expte else desc[:80]).encode()).hexdigest()[:8]
+    comun = {
         'src': 'rionegro', 'prov': 'Río Negro', 'zona': zona,
         'modalidad': 'electrónica' if re.search(r'subasta\s+electr[oó]nica', t, re.I) else 'presencial',
         'org': 'Poder Judicial de Río Negro' + (f' – {ORDINAL.get(circ.group(1), circ.group(1).capitalize())} Circunscripción'
                                                 if circ else ''),
-        'court': clean(juzgado.group(1)) if juzgado else None, 'code': f'Expte. {expte.group(1)}' if expte else None,
+        'court': clean(juzgado.group(1)) if juzgado else None,
+        'code': 'Expte. ' + re.sub(r'\s+', '', expte.group(1)) if expte else None,
         'auctioneer': clean(martillero.group(1)) if martillero else None,
         'start': iso(cuando.year, cuando.month, cuando.day, cuando.hour, cuando.minute) if cuando else None,
         'end': iso(*(cuando + timedelta(hours=3)).timetuple()[:5]) if cuando else None,
         'lugar': lugar, 'sena': sena, 'comision': comision, 'notes': notas,
         'url': URL.format(n) + (f'#page={pag}' if pag else ''), 'boletin': n,
     }
-    marcas, esperado = [], 1
-    for m in LOTE.finditer(desc):   # solo una numeración seguida (1, 2, 3...): "Lote 12" catastral no corta
-        if int(m.group(1) or m.group(2)) == esperado:
-            marcas.append(m)
-            esperado += 1
-    trozos = ([(m.group(1) or m.group(2), desc[m.end():(marcas[i + 1].start() if i + 1 < len(marcas) else len(desc))])
+    marcas = _marcas(desc)
+    trozos = ([(m.group(1) or m.group(2) or m.group(3), desc[m.end():(marcas[i + 1].start() if i + 1 < len(marcas) else len(desc))])
                for i, m in enumerate(marcas)] if len(marcas) > 1 else [(None, desc)])
+    if len(trozos) > MUCHOS_LOTES:
+        items = [_oracion(clean(d).strip(' .;:-')) for _, d in trozos]
+        resumen = f'Remate de {len(items)} lotes: ' + '; '.join(i.lower() for i in items[:6]) + '…'
+        return [dict(comun, id=f'rn-{clave}-1', title=resumen, desc=resumen, cat=cat_from_text(' '.join(items)),
+                     price=precio, cur=moneda, price_label=rotulo, nlots=len(items), items=items)]
     out = []
     for k, (nro, d) in enumerate(trozos, 1):
-        d = clean(d).strip(' .;:-')
-        p, c, r = _base(d) if nro else (precio, moneda, rotulo)
+        d = _oracion(clean(d).strip(' .;:-'))
+        p, c, r = (_base(d) if nro else (precio, moneda, rotulo))
         if nro and p is None and r != 'Sin base':
-            p, c, r = precio, moneda, rotulo
+            p, c, r = _base_lote(t, nro) or (precio, moneda, rotulo)
         kind = 'Inmueble' if re.search(r'inmueble|terreno|nomenclatura|catastr|parcela|departamento|vivienda|casa\b|chacra',
                                        d, re.I) else None
-        letras = [ch for ch in d if ch.isalpha()]
-        if letras and sum(ch.isupper() for ch in letras) > 0.4 * len(letras):   # 'Un ESCRITORIO RECTANGULAR BLANCO'
-            d = d.lower()
-        d = d[:1].upper() + d[1:]
-        titulo = clean(BASE_EN_TITULO.sub('', d)).strip(' ,.;') if nro else d   # la base ya va aparte
-        out.append(dict(base, id=f'rn-{clave}-{k}', title=titulo[:300] + ('…' if len(titulo) > 300 else ''),
+        titulo = d
+        if nro:   # el título de cada lote llega hasta sus deudas o su base, que ya van aparte
+            f = FIN_BIEN.search(d)
+            titulo = clean(BASE_EN_TITULO.sub('', d[:f.start()] if f else d)).strip(' ,.;-')
+        out.append(dict(comun, id=f'rn-{clave}-{k}', title=titulo[:300] + ('…' if len(titulo) > 300 else ''),
                         desc=d, cat=cat_from_text(d, kind), price=p, cur=c, price_label=r,
-                        lot=f'Lote {nro}' if nro else None))
+                        zona=_zona(d, defecto=zona) if nro else zona, lot=f'Lote {nro}' if nro else None))
     return out
 
 
 def lotes(cache, red_ok=True):
     """Lee las ediciones nuevas (si hay red), actualiza la caché y devuelve los lotes de los edictos guardados."""
+    if cache.get('version') != VERSION:
+        cache.clear()
+        cache['version'] = VERSION
     ed = cache.setdefault('ediciones', {})
     if red_ok:
         n, faltas = int(cache.get('ultimo', INICIO)), 0
@@ -297,24 +368,18 @@ def lotes(cache, red_ok=True):
                 continue
             faltas = 0
             fecha, pags = seccion(pdf)
-            secc = edictos(pags)
-            ed[str(n)] = {'fecha': fecha.isoformat() if fecha else None, 'edictos': secc}
+            ed[str(n)] = {'fecha': fecha.isoformat() if fecha else None, 'paginas': pags}
             cache['ultimo'] = n
-            log.info('boletín %d (%s): %d edictos de remate%s', n, fecha, len(secc),
-                     f' desde la pág. {pags[0][0]}' if pags else '')
-
+            log.info('boletín %d (%s): %d edictos de remate', n, fecha, len(edictos(pags)))
     hoy = date.today()
     for k in [k for k, v in ed.items() if v.get('fecha') and date.fromisoformat(v['fecha']) < hoy - timedelta(GUARDAR_DIAS)]:
         del ed[k]
     out, vistos = [], set()
-    for n in sorted(ed, key=int, reverse=True):   # DIAGNÓSTICO TEMPORAL: texto completo para ajustar el parser
-        for num, pag, texto in ed[n]['edictos']:
-            log.info('TEXTO %s/%s/%s: %s', n, num, pag, clean(texto))
     for n in sorted(ed, key=int, reverse=True):       # la edición más nueva manda si un edicto se repite
         ref = date.fromisoformat(ed[n]['fecha']) if ed[n].get('fecha') else hoy
-        for num, pag, texto in ed[n]['edictos']:
+        for codigo, pag, texto in edictos(ed[n]['paginas']):
             try:
-                for l in parse(num, pag, texto, int(n), ref):
+                for l in parse(codigo, pag, texto, int(n), ref):
                     k = (l['code'], l['start'], l.get('lot')) if l['code'] else l['id']
                     if k not in vistos and l['id'] not in vistos:
                         vistos.update([k, l['id']])
@@ -324,6 +389,6 @@ def lotes(cache, red_ok=True):
     limite = (datetime.now() - timedelta(days=30)).isoformat()
     out = [l for l in out if not l['start'] or l['start'] >= limite]
     for l in out:
-        log.info('  %s | %s | %s %s | %s', l['id'], (l['start'] or 'sin fecha')[:16], l['price_label'],
+        log.info('  %s | %s | %s | %s %s | %s', l['id'], (l['start'] or 'sin fecha')[:16], l['zona'], l['price_label'],
                  l['price'] or '', l['title'][:70])
     return out
