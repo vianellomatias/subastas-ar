@@ -143,3 +143,33 @@ def test_banco_ciudad_finalizada_y_ficha_de_lote():
 
 def test_portal_vacio():
     assert judicial.parse_listado('<div>Sin subastas publicadas</div><div>Sin subastas en curso</div>', 'mendoza') == []
+
+
+def test_rionegro_edictos():
+    from datetime import date
+    from scraper import rionegro
+    pie = rionegro.edictos([(122, leer('rn_remates_pie.txt'))])
+    assert [(n, p) for n, p, _ in pie] == [('23146', 122), ('23160', 122)]
+    casa = rionegro.parse(*pie[0], 6540, date(2026, 11, 5))
+    assert len(casa) == 1
+    c = casa[0]
+    assert c['start'] == '2026-11-16T11:00:00-03:00' and c['zona'] == 'Bariloche' and c['cat'] == 'Inmuebles'
+    assert (c['price'], c['cur'], c['sena'], c['comision']) == (207761.23, 'USD', '8 %', '3 %')
+    assert c['lugar'] == 'calle Palacios 156, local 7 de San Carlos de Bariloche'
+    assert c['title'].startswith('El inmueble ubicado en calle Rolando 1153') and c['code'] == 'Expte. BA-16902-C-0000'
+    assert c['auctioneer'] == 'Natalia Braunstein' and c['url'].endswith('6540.pdf#page=122')
+    todo = ' '.join([c['title'], c['desc'], *c['notes']]).upper()
+    assert 'LECOULTRE' not in todo and 'MARTIN, PAOLA' not in todo          # sin nombres de las partes
+    assert any('domicilio' in n for n in c['notes']) and any('Seña 8%' in n for n in c['notes'])
+    lotes = rionegro.parse(*pie[1], 6540, date(2026, 11, 5))
+    assert [(l['lot'], l['price'], l['price_label'], l['cat']) for l in lotes] == [
+        ('Lote 1', 150000.0, 'Base', 'Herramientas'), ('Lote 2', 900000.0, 'Base', 'Maquinaria industrial'),
+        ('Lote 3', None, 'Sin base', 'Electro y hogar')]
+    assert {l['start'] for l in lotes} == {'2026-12-10T09:00:00-03:00'} and lotes[0]['zona'] == 'Viedma'
+    assert 'GOMEZ' not in ' '.join(n for l in lotes for n in l['notes']).upper()
+    cabeza = rionegro.edictos([(98, leer('rn_remates_cabeza.txt'))])
+    assert [n for n, _, _ in cabeza] == ['23150']
+    auto, = rionegro.parse(*cabeza[0], 6541, date(2026, 11, 9))
+    assert auto['start'] == '2026-12-05T10:00:00-03:00' and auto['price_label'] == 'Sin base'
+    assert auto['zona'] == 'Cipolletti' and auto['cat'] == 'Autos y camionetas' and auto['lugar'] == 'Fernández Oro 120 de Cipolletti'
+    assert 'PEREZ' not in ' '.join([auto['desc'], *auto['notes']]).upper()

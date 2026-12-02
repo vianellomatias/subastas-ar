@@ -160,7 +160,7 @@ footer p{max-width:70ch}
     <details class="mas" id="mas"><summary>Más filtros y orden</summary><div class="mas-c">
     <div class="row">
       <select id="prov" aria-label="Provincia"></select>
-      <select id="depto" aria-label="Departamento judicial" hidden></select>
+      <select id="depto" aria-label="Zona" hidden></select>
       <select id="src" aria-label="Fuente"></select>
       <select id="sort" aria-label="Ordenar">
         <option value="proximas">Próximas a comenzar</option>
@@ -234,6 +234,11 @@ const SRC = {
     'Inscribite en el Registro General de Postores con el formulario del portal y validá tus datos como indica el tutorial.',
     'Inscribite en la subasta y depositá la garantía que fija el edicto.',
     'Ofertá online mientras la subasta está en curso.']},
+  rionegro: {name:'Edictos de remate del Poder Judicial de Río Negro (Boletín Oficial)', short:'Río Negro (edictos)', home:'https://boletinoficial.rionegro.gov.ar/', how:[
+    'Es un remate presencial: se hace el día, a la hora y en el lugar del edicto, a viva voz ante el martillero.',
+    'Llevá DNI y la plata de la seña y la comisión: en general se pagan en el acto (los porcentajes están arriba).',
+    'Suele pedirse que el comprador constituya domicilio dentro del radio del juzgado y pague el saldo en el plazo que fije el juez. Consultá antes al martillero.',
+    'El resumen se arma solo a partir del PDF: antes de ir, leé el edicto completo en el Boletín Oficial.']},
   bancociudad: {name:'Banco Ciudad (incluye remates de ARCA y otros organismos)', short:'Banco Ciudad y ARCA', home:'https://subastas.bancociudad.com.ar/', how:[
     'Registrate online en el portal de subastas del Banco Ciudad.',
     'Suscribite a la subasta y depositá la caución hasta unas 48 h hábiles antes.',
@@ -264,6 +269,12 @@ const ID = /\b(?:(?:nros?|n[°º]s?|n[uú]meros?)\.?\s*(?:de\s+)?serie|serie|nro
 const clave = l => [l.src, l.auction_title || l.org || '', l.cat, words(l.title.replace(ID, ' '))].join('|');
 // Departamento judicial de la provincia de Buenos Aires (Morón, La Plata...), si el lote es de la SCBA
 const depto = l => (/Depto\. Judicial (.+)$/.exec(l.org || '') || [])[1] || '';
+const zona = l => l.zona || depto(l);   // Río Negro: localidad del edicto; Buenos Aires: departamento judicial
+function llenarZonas() {   // al elegir provincia: sus zonas, si las hay
+  const zs = [...new Set(LOTS.filter(l => l.prov === S.prov).map(zona).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  $('#depto').innerHTML = `<option value="">${S.prov === 'Buenos Aires' ? 'Todos los departamentos judiciales' : 'Todas las zonas'}</option>` +
+    zs.map(z => `<option>${esc(z)}</option>`).join('');
+}
 const esNuevo = l => l.visto && Date.now() - Date.parse(l.visto) < 48 * 3600e3;
 const srcKey = l => l.src === 'esubasta' ? (l.sub_src === 'subastas_electrónicas' ? 'privadas' : 'esubasta') : l.src;
 const toCur = (v, from, to) => from === to ? v : from === 'USD' ? v * TC : v / TC;
@@ -325,7 +336,7 @@ function matches(l, skipCats) {
   if (S.st === 'activas' ? !['proxima', 'en_curso', 'sin_fecha'].includes(l._st) : S.st !== 'todas' && l._st !== S.st) return false;
   if (!skipCats && S.cats.size && !S.cats.has(l.cat)) return false;
   if (S.prov && l.prov !== S.prov) return false;
-  if (S.depto && depto(l) !== S.depto) return false;
+  if (S.depto && zona(l) !== S.depto) return false;
   if (S.src && srcKey(l) !== S.src) return false;
   if (S.foto && !l.thumb) return false;
   if (S.est && !l.est) return false;
@@ -361,7 +372,7 @@ function card(g) {
     <div class="cb">
       <div class="l1"><span class="pill ${l._st}">${PILL[l._st]}</span>${esNuevo(l) ? '<span class="nuevo">Nuevo</span>' : ''}<span class="when">${esc(when(l))}</span></div>
       <h3>${esc(l.title)}</h3>${g.length > 1 ? `<p class="grupo">${g.length} lotes iguales${rango(g)}</p>` : ''}
-      <p class="where">${esc(l.prov)} · ${depto(l) ? 'Depto. Judicial ' + esc(depto(l)) : esc(SRC[srcKey(l)].name)}</p>
+      <p class="where">${esc(l.prov)} · ${depto(l) ? 'Depto. Judicial ' + esc(depto(l)) : l.zona ? esc(l.zona) : esc(SRC[srcKey(l)].name)}${l.modalidad === 'presencial' ? ' · remate presencial' : ''}</p>
       <p class="price">${priceHTML(l)}</p>${bidHTML(l)}
       ${l.est ? `<p class="est">${estHTML(l)}</p>` : ''}
     </div>
@@ -393,7 +404,7 @@ function render() {
     : '<p class="empty">No hay lotes con esos filtros. Probá con menos palabras o tocá “Limpiar filtros”.</p>';
   botonMas();
   $('#clear').hidden = !(S.q || S.st !== 'activas' || S.cats.size || S.prov || S.src || S.foto || S.est || S.fav);
-  $('#depto').hidden = S.prov !== 'Buenos Aires';
+  $('#depto').hidden = !S.prov || $('#depto').options.length < 2;
 }
 
 function botonMas() {
@@ -448,12 +459,13 @@ function detail(l) {
   $('#dBody').innerHTML = `
     ${l.thumb ? `<div class="hero"><img src="${esc(l.thumb)}" alt=""></div>` : '<div style="height:40px"></div>'}
     <div class="l1"><span class="pill ${l._st}">${PILL[l._st]}</span><span class="when">${esc(when(l))}</span></div>
-    <h2 id="dT"${l.title.length > 140 ? ' class="largo"' : ''}>${esc(l.title)}</h2>
+    <h2 id="dT"${(l.desc || l.title).length > 140 ? ' class="largo"' : ''}>${esc(l.desc || l.title)}</h2>
     <dl class="kv">
-      ${row('Inicio', l.start && fd(l.start))}${row('Cierre', l.end && fd(l.end))}${row('Inscripción hasta', l.reg_close && fd(l.reg_close))}
+      ${l.modalidad === 'presencial' ? row('Remate presencial', l.start && fd(l.start)) + row('Lugar del remate', esc(l.lugar)) + row('Zona', esc(l.zona))
+        : row('Inicio', l.start && fd(l.start)) + row('Cierre', l.end && fd(l.end))}${row('Inscripción hasta', l.reg_close && fd(l.reg_close))}${row('Lote', esc(l.lot))}
       ${l.nlots ? row('Lotes', l.nlots + ' (ver el catálogo en el portal)') : row(esc(l.price_label && l.price != null ? l.price_label : 'Base'), l.price != null ? money(l.price, l.cur) : esc(l.price_label || 'Sin base publicada'))}
       ${row('Oferta actual', l.bid != null ? money(l.bid, l.cur) : esc(l.bid_text))}
-      ${row('Depósito en garantía', l.guarantee != null && money(l.guarantee, l.cur))}
+      ${row('Depósito en garantía', l.guarantee != null && money(l.guarantee, l.cur))}${row('Seña', esc(l.sena))}${row('Comisión', esc(l.comision))}
       ${row('Subasta', esc(l.auction_title))}${row('Organismo', esc(l.org))}${row('Juzgado', esc(l.court))}
       ${row('Martillero', esc(l.auctioneer))}${row('Exhibición', esc(l.place))}${row('Código', esc(l.code))}${row('Fuente', esc(src.name))}
     </dl>
@@ -477,12 +489,17 @@ function detail(l) {
         <span><a href="#l=${encodeURIComponent(x.id)}"${x.id === l.id ? ' aria-current="true"' : ''}>${esc(nombre[0].toUpperCase() + nombre.slice(1))}</a>
         <small>${x.price != null ? money(x.price, x.cur) + ' · ' : ''}${PILL[status(x)]}${ids.slice(0, 3).map(t => ' · ' + esc(t)).join('')}${ids.length > 3 ? ' …' : ''}</small></span></li>`; }).join('')}</ul>
     </section>` : ''}
+    ${l.notes && l.notes.length ? `<section class="box" aria-labelledby="nT">
+      <h3 id="nT">Para tener en cuenta</h3>
+      <ul class="steps">${l.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+      <p class="note">Frases tomadas del edicto (sin los nombres de las partes). Ante cualquier duda manda el texto del Boletín Oficial.</p>
+    </section>` : ''}
     <section class="box" aria-labelledby="hT">
       <h3 id="hT">Cómo participar</h3>
       <ol class="steps">${src.how.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       <p class="note">Portal: <a href="${esc(home)}" target="_blank" rel="noopener">${esc(new URL(home).host)}</a></p>
     </section>
-    <a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">Ver el lote en el portal oficial ↗</a>`;
+    <a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${l.src === 'rionegro' ? `Ver el edicto en el Boletín Oficial${l.url.includes('#page=') ? ' (pág. ' + l.url.split('#page=')[1] + ')' : ''}` : 'Ver el lote en el portal oficial'} ↗</a>`;
   const dlg = $('#dlg');
   if (!dlg.open) dlg.showModal();
   dlg.scrollTop = 0;
@@ -514,8 +531,8 @@ function sourcesTable() {
     ['Banco Ciudad', n.bancociudad, est('bancociudad'), 'Subastas propias y de organismos, incluido ARCA (ex AFIP). Un aviso por lote.'],
     ['esubasta.ar (ventas privadas)', n['Privadas (esubasta)'], es, 'Ventas privadas, no judiciales.'],
     ['Poder Judicial de Mendoza', n.mendoza || 0, est('mendoza'), 'Portal electrónico nuevo (mismo sistema que la CSJN); aparecen solas las subastas que publique.'],
-    ['Poder Judicial de Río Negro', 0, '', 'No tiene portal de subastas electrónicas: publica los remates por edicto en su Boletín Oficial (PDF, sin fotos).'],
-    ['Pendientes', '–', '', 'Edictos de remates presenciales en boletines oficiales provinciales, Tucumán y AABE (inmuebles del Estado nacional).']
+    ['Poder Judicial de Río Negro (edictos)', n.rionegro || 0, est('rionegro'), 'No tiene portal de subastas: los remates son presenciales y salen por edicto en el Boletín Oficial. El resumen se arma solo desde el PDF; no hay fotos.'],
+    ['Pendientes', '–', '', 'Edictos de remates presenciales de otras provincias, Tucumán y AABE (inmuebles del Estado nacional).']
   ];
   $('#srcRows').innerHTML = rows.map(([a, b, c, d]) => `<tr><td>${esc(a)}</td><td class="n">${b ?? 0}</td><td>${c}</td><td>${esc(d)}</td></tr>`).join('');
 }
@@ -531,7 +548,7 @@ function bind() {
     else S.cats.has(b.dataset.cat) ? S.cats.delete(b.dataset.cat) : S.cats.add(b.dataset.cat);
     shown = PAGE; render();
   });
-  $('#prov').addEventListener('change', () => { S.depto = ''; $('#depto').value = ''; });   // corre antes que el de abajo
+  $('#prov').addEventListener('change', e => { S.prov = e.target.value; S.depto = ''; llenarZonas(); });   // antes que el de abajo
   for (const [id, k] of [['prov', 'prov'], ['depto', 'depto'], ['src', 'src'], ['sort', 'sort']])
     $('#' + id).addEventListener('change', e => { S[k] = e.target.value; shown = PAGE; render(); });
   for (const [id, k] of [['fFoto', 'foto'], ['fEst', 'est'], ['fFav', 'fav']])
@@ -562,11 +579,10 @@ Promise.all([
   fetch('data/meta.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))
 ]).then(([data, meta]) => {
   LOTS = data; META = meta;
-  LOTS.forEach(l => { l._s = words([l.title, l.cat, l.prov, l.org, l.court, l.code, l.place, l.auction_title].join(' ')); l._k = clave(l); BYID[l.id] = l; });
+  LOTS.forEach(l => { l._s = words([l.title, l.desc, l.cat, l.prov, l.zona, l.org, l.court, l.code, l.place, l.lugar, l.auction_title].join(' ')); l._k = clave(l); BYID[l.id] = l; });
   const provs = [...new Set(LOTS.map(l => l.prov))].sort((a, b) => a.localeCompare(b, 'es'));
   $('#prov').innerHTML = '<option value="">Todas las provincias</option>' + provs.map(p => `<option>${esc(p)}</option>`).join('');
-  const deptos = [...new Set(LOTS.map(depto).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-  $('#depto').innerHTML = '<option value="">Todos los departamentos judiciales</option>' + deptos.map(d => `<option>${esc(d)}</option>`).join('');
+  llenarZonas();
   $('#src').innerHTML = '<option value="">Todas las fuentes</option>' + Object.entries(SRC).map(([k, v]) => `<option value="${k}">${esc(v.short)}</option>`).join('');
   const nEst = LOTS.filter(l => l.est).length, nFoto = LOTS.filter(l => l.thumb).length, nNuevos = LOTS.filter(esNuevo).length;
   const upd = () => $('#meta').textContent = `${LOTS.length.toLocaleString('es-AR')} lotes · ${nFoto.toLocaleString('es-AR')} con foto` +

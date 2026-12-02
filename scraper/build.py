@@ -13,7 +13,7 @@ import shutil
 import time
 from datetime import datetime, timezone
 
-from . import bancociudad, esubasta, fotos, judicial, precios
+from . import bancociudad, esubasta, fotos, judicial, precios, rionegro
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE, SITE, OUT = (os.path.join(RAIZ, d) for d in ('cache', 'site', '_site'))
@@ -94,6 +94,9 @@ def main():
             bancociudad.descripciones(nav, lots, cache_bc)
             escribir(os.path.join(CACHE, 'bancociudad_lotes.json'), cache_bc)
         lots += fuente('esubasta', esubasta.lotes, estado)
+        cache_rn = leer(os.path.join(CACHE, 'rionegro.json'), {})  # texto de los edictos ya leídos
+        lots += fuente('rionegro', lambda: rionegro.lotes(cache_rn), estado, puede_estar_vacia=True)
+        escribir(os.path.join(CACHE, 'rionegro.json'), cache_rn)
 
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(SITE, OUT)

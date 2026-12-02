@@ -11,6 +11,7 @@ La página se actualiza sola cada 2 horas con GitHub Actions y se publica en Git
 | Poder Judicial de la Nación (CSJN) | Listado y ficha de cada lote, con Chromium (Playwright) |
 | Poder Judicial de Buenos Aires (SCBA) | Igual que la CSJN (mismo software) |
 | Poder Judicial de Mendoza | Igual que la CSJN (mismo software; hoy sin subastas publicadas) |
+| Poder Judicial de Río Negro | Sección REMATES del Boletín Oficial provincial (PDF): cada edición nueva se lee una vez; se separan edictos y lotes y se resume fecha, lugar, base, seña, comisión, zona y condiciones. Sin fotos y sin los nombres de las partes |
 | Portales judiciales de Córdoba, Salta, Entre Ríos, La Pampa, San Juan, Chaco, San Luis y Jujuy, y ventas privadas de esubasta.ar | API pública de la plataforma esubasta |
 | Banco Ciudad (incluye remates de ARCA y otros organismos) | Portada, páginas de cada subasta (también las finalizadas, con su precio final) y ficha de cada lote para la descripción completa, con Chromium; un aviso por lote |
 
@@ -19,7 +20,7 @@ Precio de referencia:
 - Resto: referencias cargadas a mano en `data/precios_manual.json`.
 - MercadoLibre no se usa porque bloquea la lectura automática de sus listados.
 
-Pendientes: edictos de remates presenciales en boletines oficiales provinciales (texto libre en PDF, sin fotos), Tucumán y AABE. Río Negro no tiene portal: publica los remates por edicto. Los juzgados nacionales y federales publican en el portal de la CSJN, que ya está incluido.
+Pendientes: edictos de remates presenciales en boletines oficiales provinciales (texto libre en PDF, sin fotos), Tucumán y AABE. Los juzgados nacionales y federales publican en el portal de la CSJN, que ya está incluido.
 
 ## Puesta en marcha (una sola vez)
 
