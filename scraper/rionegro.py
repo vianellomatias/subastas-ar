@@ -396,4 +396,8 @@ def lotes(cache, red_ok=True):
     for l in out:
         log.info('  %s | %s | %s | %s %s | %s', l['id'], (l['start'] or 'sin fecha')[:16], l['zona'], l['price_label'],
                  l['price'] or '', l['title'][:70])
+        if l.get('items'):   # una lista cortada se nota en un lote larguísimo o en un último lote con las condiciones
+            largo = max(l['items'], key=len)
+            log.info('    %d lotes; el más largo (%d car.): %s | último: %s', len(l['items']), len(largo), largo[:80],
+                     l['items'][-1][:120])
     return out
