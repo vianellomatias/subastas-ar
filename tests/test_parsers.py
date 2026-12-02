@@ -2,7 +2,7 @@
 import json
 import os
 
-from scraper import bancociudad, common, esubasta, judicial, precios
+from scraper import bancociudad, common, esubasta, judicial, precios, rionegro
 
 FIX = os.path.join(os.path.dirname(__file__), 'fixtures')
 
@@ -147,7 +147,6 @@ def test_portal_vacio():
 
 def test_rionegro_edictos():
     from datetime import date
-    from scraper import rionegro
     pie = rionegro.edictos([(122, leer('rn_remates_pie.txt'))])
     assert [(c, p) for c, p, _ in pie] == [('5-2026-002748', 122), ('5-2026-002645', 122), (None, 122)]
     casa, = rionegro.parse(*pie[0], 6540, date(2026, 11, 5))
@@ -171,3 +170,20 @@ def test_rionegro_edictos():
     todo = ' '.join(' '.join([l['title'], l['desc'], *l['notes']]) for l in [casa, *pomona, *regina])
     for dato in ['Lecoultre', 'Paola', 'Laborda', 'Pérez', '12.345.678', 'Cicive', 'Cecive', 'Mauro', 'Zapata', 'DNI']:
         assert dato not in todo, dato                                       # sin nombres de las partes ni documentos
+
+
+def test_rionegro_sin_nombres_ni_cuentas():
+    t = rionegro.sin_datos_personales(
+        'El inmueble se encuentra ocupado por el Sr. Luis María Terán Frías y lindero con la Familia de Ana Gómez.- '
+        'Estado de ocupación: con posesión de la señora Andrea Fierro. Ocupado por el Hospital de Pomona. '
+        'Depositar en la cuenta judicial N° 122913793 CBU 03402551 08122913793009 la seña. Ubicado en calle Don Bosco 120.')
+    for dato in ['Terán', 'Gómez', 'Fierro', '122913793', '03402551']:
+        assert dato not in t, dato
+    for queda in ['ocupado por el Sr. (nombre omitido)', 'Familia de (nombre omitido)', 'posesión de la señora (nombre omitido)',
+                  'Hospital de Pomona', 'cuenta judicial (datos en el edicto)', 'calle Don Bosco 120']:
+        assert queda in t, queda
+
+
+def test_rionegro_lista_larga_con_numero_ilegible():
+    t = ' '.join(f'Lote {i}) un caño de {i} mts' for i in range(1, 40) if i != 22) + '. Condiciones de venta: al contado.'
+    assert [int(m.group(1)) for m in rionegro._marcas(t)] == [i for i in range(1, 40) if i != 22]

@@ -59,15 +59,17 @@ BIEN = re.compile(r'\b(?:el|la|los|las|del|un|una|dos|tres|cuatro|cinco|\d+)\s+(
                   r'|bien(?:es)?(?:\s+(?:muebles?|inmuebles?))?|inmuebles?|automotor(?:es)?|autom[oó]vil|veh[ií]culos?(?:\s+automotor)?'
                   r'|camioneta|cami[oó]n|motocicleta|moto|tractor|acoplado|rodados?|terreno|lote\s+de\s+terreno|departamento'
                   r'|casa|vivienda|local|chacra|campo|fracci[oó]n|derechos|parte\s+indivisa)\b|\b(?:el|un)\s+\d+(?:[.,]\d+)?\s*%', re.I)
-_CLAVES = (r'(?:Base|BASE|Condiciones|CONDICIONES|Se[ñn]a|SE[ÑN]A|Comisi[oó]n|COMISI[OÓ]N|Honorarios?|El\s+comprador'
+_CLAVES = (r'(?:Base|BASE|con\s+la\s+base|Condiciones|CONDICIONES|Se[ñn]a|SE[ÑN]A|Comisi[oó]n|COMISI[OÓ]N|Honorarios?|El\s+comprador'
            r'|La\s+compradora|El\s+adquirente|Quien\s+resulte|Exhibici[oó]n|EXHIBICI[OÓ]N|Visitas?|Deudas|DEUDAS'
            r'|Grav[aá]menes|GRAV[AÁ]MENES|Inhibiciones|Embargos?|Restricciones|Lugar\s+y\s+fecha|Publ[ií]quese'
-           r'|Para\s+consultas|Informes|Edicto\s+N)\b')
+           r'|Para\s+consultas|Informes|Edicto\s+N|La\s+modalidad|Modalidad|MODALIDAD|La\s+subasta|El\s+remate|La\s+venta'
+           r'|Los\s+(?:oferentes|interesados)|Ser[áa]n?\s+a\s+cargo|El\s+saldo|Saldo\s+de\s+precio|Forma\s+de\s+pago'
+           r'|Al\s+contado|Dinero\s+de\s+contado|El\s+martillero|La\s+martillera|Se\s+hace\s+saber|Se\s+deja\s+constancia)\b')
 # fin de la descripción del bien: una de esas palabras al empezar una oración o seguida de ':' (en listas de lotes en
 # mayúsculas, 'BASE DE HORMIGÓN' no corta)
 FIN_BIEN = re.compile(r'(?:[.;]\s*[-–]?\s*|\s[-–]\s)(?=' + _CLAVES + r')|\s(?=' + _CLAVES + r'\s*:)')
 # con varios lotes, cada uno trae sus deudas y su base: la lista termina recién en las condiciones generales
-_GLOBALES = _CLAVES.replace('Base|BASE|', '').replace('|Deudas|DEUDAS', '')
+_GLOBALES = _CLAVES.replace('Base|BASE|con\\s+la\\s+base|', '').replace('|Deudas|DEUDAS', '')
 FIN_LISTA = re.compile(r'(?:[.;]\s*[-–]?\s*|\s[-–]\s)(?=' + _GLOBALES + r')|\s(?=' + _GLOBALES + r'\s*:)')
 LOTE = re.compile(r'\bLote\s*(?:N[°ºo]\.?\s*)?(\d+)\s*[:.\-–)]'
                   r'|(?<![(\d])\b(\d{1,2})\s*(?:ro|do|er|to|mo|vo|no|°|º)?\)(?=\s*[A-Za-zÁÉÍÓÚ])'
@@ -78,13 +80,33 @@ CARATULA = re.compile(r'(autos?\s*(?:caratulados?)?\s*:?\s*)(?:[«"“”][^«»
 PARTES = re.compile(r'[A-ZÁÉÍÓÚÑ][^;:()«»"“”]{2,120}?\s+[Cc]/\s*[^;()«»"“”]{3,160}?\s+[Ss]/\s*[^,;.()«»"“”]{3,120}')
 DOC = re.compile(r'\b(?:D\.?\s?N\.?\s?I|L\.?\s?[CE]|CUI[TL]|C\.U\.I\.[TL])\.?\s*:?\s*(?:N[°ºo]\.?\s*|nro\.?\s*)?\d[\d.\-]{4,12}\d', re.I)
 TITULAR = re.compile(r'\s*,?\s*(?:de\s+)?(?:propiedad|titularidad)\s+de\s+[^.;]*?(?=[.;]|$)', re.I)
+# personas con tratamiento (ocupantes, linderos) y ocupantes nombrados: queda el dato ('ocupado por el Sr. …'), no el nombre
+_NOM = r'[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:(?:de|del|de\s+la|de\s+los)\s+)?[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){%s,4}'
+PERSONA = re.compile(r'\b(?:(?:Sr|Sra|Srta)\.\s*|(?:[Ss]e[ñn]or(?:a|ita)?|[Dd]o[nñ]a?|[Ff]amilia(?:\s+de)?)\s+)(?P<nom>' + _NOM % 0 + ')'
+                     r'|\b(?:ocupad[oa]s?|habitad[oa]s?|posesi[oó]n|poseedor(?:a|es)?|inquilin[oa]s?|locatari[oa]s?)\s+(?:de|por)\s+'
+                     r'(?:(?:el|la|los|las)\s+)?(?P<ocup>' + _NOM % 1 + ')')
+INSTITUCION = re.compile(r'Hospital|Municipalidad|Escuela|Colegio|Club|Iglesia|Parroquia|Asociaci|Cooperativa|Banco|Comisar|Polic'
+                         r'|Gendarmer|Ej[eé]rcito|Estado|Provincia|Naci[oó]n|Ministerio|Empresa|Sociedad|Consorcio|Fundaci|Juzgado')
+CALLE = re.compile(r'(?:calle|avenida|avda?\.|pasaje|pje\.|ruta|barrio|b[°º]|escuela|colegio|plaza|club|hospital)\s*$', re.I)
+
+
+def _sin_nombre(m):
+    g = 'nom' if m.group('nom') else 'ocup'
+    if CALLE.search(m.string[max(0, m.start() - 12):m.start()]) or (g == 'ocup' and INSTITUCION.search(m.group(g))):
+        return m.group(0)
+    return m.string[m.start():m.start(g)] + '(nombre omitido)'
+
+
+CUENTA = re.compile(r'\b(cuenta(?:\s+(?:judicial|corriente|de\s+ahorros?|bancaria))?)\s*(?:N[°ºo]\.?|nro\.?|n[uú]mero)?\s*:?\s*'
+                    r'\d[\d/.-]{4,}\d(?:\s*,?\s*(?:y\s+)?CBU\s*:?\s*(?:N[°ºo]\.?\s*)?\d[\d\s-]{18,26}\d)?'
+                    r'|\bCBU\s*:?\s*(?:N[°ºo]\.?\s*)?\d[\d\s-]{18,26}\d', re.I)
 PRIVADO = re.compile(r'\b(?:actor|actora|actores|demandad[oa]s?|ejecutad[oa]s?|inhibici[oó]n(?:es)?|inhibid[oa]s?|apoderad[oa]s?'
                      r'|vive|viven|reside|residen|titular(?:es)?|titularidad)\b|\bc/\s', re.I)   # palabras enteras
 NOMBRE = re.compile(r'[A-ZÁÉÍÓÚ][a-záéíóúñ]+,?\s+[A-ZÁÉÍÓÚ][a-záéíóúñ]+')
 # oraciones para "Para tener en cuenta"
 NOTA = re.compile(r'se[ñn]a|comisi[oó]n|sellado|impuesto|\biva\b|domicilio|ocupad|deuda|expensa|tasas|compra en comisi'
-                  r'|cesi[oó]n|exhibi|visit|saldo|plazo|contado|mejor postor|base|honorario|aporte|postor', re.I)
-ANUNCIO = re.compile(r'comunica|hace\s+saber|(?:rematar|subastar)\w*.{0,200}?\d{1,2}\s+de\s+[a-záéíóú]+'
+                  r'|cesi[oó]n|exhibi|visit|saldo|plazo|contado|mejor postor|base|honorario|aporte|postor|sobres?\s+cerrados?', re.I)
+ANUNCIO = re.compile(r'comunica|(?<![Ss]e\s)hace\s+saber|autos\s+caratulados|\bJuez(?:a)?\b|proc[eé]dase|(?:rematar|subastar)\w*.{0,200}?\d{1,2}\s+de\s+[a-záéíóú]+'
                      r'|(?:rematar|subastar)\w*.{0,200}?\d{1,2}/\d{1,2}', re.I)
 FIRMA = re.compile(r'Publ[ií]quese|Firmado|Fdo\.|Secretari[oa]\b|Coordinador')
 LISTA = re.compile(r'\bLote\s*\d+\s*[):]|\b\d+\s*(?:ro|do|er|to)\)|^\s*\d+\)', re.I)
@@ -169,15 +191,17 @@ def edictos(paginas):
 
 
 def sin_datos_personales(t):
-    """Saca documentos, titulares y oraciones que nombran personas (partes, ocupantes): el aviso es sobre el bien."""
-    t = TITULAR.sub('', DOC.sub('', t))
+    """Saca documentos, titulares y oraciones que nombran personas (partes, ocupantes): el aviso es sobre el bien.
+    Los números de cuenta y CBU también: un dígito mal leído del PDF manda la plata a otro lado."""
+    t = CUENTA.sub(lambda m: (m.group(1) or 'CBU') + ' (datos en el edicto)', TITULAR.sub('', DOC.sub('', t)))
+    t = PERSONA.sub(_sin_nombre, t)
     return ' '.join(o for o in oraciones(t) if not (PRIVADO.search(o) and NOMBRE.search(o)))
 
 
 def oraciones(t):
     """Oraciones del texto, sin cortar en 'Dra.', 'Nro.', 'Km.' y otras abreviaturas."""
     t = ABREV.sub('\\1\u2024', t)
-    return [o.replace('\u2024', '.') for o in re.split(r'(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ(-])', t)]
+    return [o.replace('\u2024', '.') for o in re.split(r'(?<=[.;])(?:-+\s*|\s+)(?=[A-ZÁÉÍÓÚÑ(-])', t)]   # también '.-'
 
 
 def _fecha(t, ref):
@@ -260,7 +284,7 @@ def _notas(t, desc):
         if (15 < len(s) and NOTA.search(s) and not FIRMA.search(s) and not ANUNCIO.search(s) and not PRIVADO.search(s)
                 and not LISTA.search(s) and s.rstrip('.') not in desc and s not in out):
             out.append(s if len(s) <= 260 else s[:257].rsplit(' ', 1)[0] + '…')
-    return out[:8]
+    return out[:10]
 
 
 def _marcas(t):
@@ -269,9 +293,11 @@ def _marcas(t):
     for m in LOTE.finditer(t):
         if m.group(3) and m.group(3).islower():
             continue
-        if (int(m.group(1) or m.group(2)) if not m.group(3) else ord(m.group(3)) - 64) == esperado:
+        n = int(m.group(1) or m.group(2)) if not m.group(3) else ord(m.group(3)) - 64
+        # en las listas largas ('Lote 1)'... 'Lote 700)') un número ilegible en el PDF no corta la lista: se saltea
+        if n == esperado or (m.group(1) and len(marcas) > MUCHOS_LOTES and esperado < n <= esperado + 2):
             marcas.append(m)
-            esperado += 1
+            esperado = n + 1
     return marcas
 
 
@@ -305,7 +331,7 @@ def parse(codigo, pag, texto, n, ref):
     v = VERBO.search(t)
     b = BIEN.search(t, v.end() if v else 0)
     zona_juzgado = _zona(juzgado.group(1) if juzgado else '', lugar, t, defecto=CIRC.get(circ.group(1)) if circ else None)
-    region = t[b.start():b.start() + 40000] if b else t[:500]
+    region = t[b.start():] if b else t[:500]
     marcas = _marcas(region)   # con lotes numerados, la descripción llega hasta las condiciones después del último
     f = FIN_LISTA.search(region, marcas[-1].end()) if len(marcas) > 1 else FIN_BIEN.search(region)
     if len(marcas) > MUCHOS_LOTES:   # quiebras con cientos de lotes: un solo aviso con la lista
@@ -314,7 +340,9 @@ def parse(codigo, pag, texto, n, ref):
                  for i, m in enumerate(marcas)]
     desc = clean(INTRO.sub('', clean(sin_datos_personales(region[:f.start() if f else 1500]))))
     precio, moneda, rotulo = _base(t)
-    sena = _pct(t, r'se[ñn]a')
+    acto = re.search(r'(\d{1,2}(?:[.,]\d+)?)\s*%\s*del\s+precio\s+(?:al\s+momento|en\s+el\s+acto)\s+de(?:l|\s+la)\s+(?:subasta|remate)',
+                     t, re.I)   # edictos que no dicen 'seña'
+    sena = _pct(t, r'se[ñn]a') or (acto and acto.group(1).replace(',', '.') + ' %')
     comision = _pct(t, r'(?:comisi[oó]n|honorarios?)')
     zona = _zona(desc, defecto=zona_juzgado)
     notas = _notas(sin_datos_personales(t), desc)
