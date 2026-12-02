@@ -78,7 +78,8 @@ CARATULA = re.compile(r'(autos?\s*(?:caratulados?)?\s*:?\s*)(?:[«"“”][^«»
 PARTES = re.compile(r'[A-ZÁÉÍÓÚÑ][^;:()«»"“”]{2,120}?\s+[Cc]/\s*[^;()«»"“”]{3,160}?\s+[Ss]/\s*[^,;.()«»"“”]{3,120}')
 DOC = re.compile(r'\b(?:D\.?\s?N\.?\s?I|L\.?\s?[CE]|CUI[TL]|C\.U\.I\.[TL])\.?\s*:?\s*(?:N[°ºo]\.?\s*|nro\.?\s*)?\d[\d.\-]{4,12}\d', re.I)
 TITULAR = re.compile(r'\s*,?\s*(?:de\s+)?(?:propiedad|titularidad)\s+de\s+[^.;]*?(?=[.;]|$)', re.I)
-PRIVADO = re.compile(r'\b(?:actor|actora|demandad|ejecutad|inhibici|apoderad|vive|viven|reside|titular)\w*|\bc/\s', re.I)
+PRIVADO = re.compile(r'\b(?:actor|actora|actores|demandad[oa]s?|ejecutad[oa]s?|inhibici[oó]n(?:es)?|inhibid[oa]s?|apoderad[oa]s?'
+                     r'|vive|viven|reside|residen|titular(?:es)?|titularidad)\b|\bc/\s', re.I)   # palabras enteras
 NOMBRE = re.compile(r'[A-ZÁÉÍÓÚ][a-záéíóúñ]+,?\s+[A-ZÁÉÍÓÚ][a-záéíóúñ]+')
 # oraciones para "Para tener en cuenta"
 NOTA = re.compile(r'se[ñn]a|comisi[oó]n|sellado|impuesto|\biva\b|domicilio|ocupad|deuda|expensa|tasas|compra en comisi'
@@ -303,9 +304,13 @@ def parse(codigo, pag, texto, n, ref):
     v = VERBO.search(t)
     b = BIEN.search(t, v.end() if v else 0)
     zona_juzgado = _zona(juzgado.group(1) if juzgado else '', lugar, t, defecto=CIRC.get(circ.group(1)) if circ else None)
-    region = t[b.start():b.start() + 25000] if b else t[:500]
+    region = t[b.start():b.start() + 40000] if b else t[:500]
     marcas = _marcas(region)   # con lotes numerados, la descripción llega hasta las condiciones después del último
     f = FIN_LISTA.search(region, marcas[-1].end()) if len(marcas) > 1 else FIN_BIEN.search(region)
+    if len(marcas) > MUCHOS_LOTES:   # quiebras con cientos de lotes: un solo aviso con la lista
+        fin = f.start() if f else len(region)
+        items = [_oracion(clean(DOC.sub('', region[m.end():(marcas[i + 1].start() if i + 1 < len(marcas) else fin)])).strip(' .;:-'))
+                 for i, m in enumerate(marcas)]
     desc = clean(INTRO.sub('', clean(sin_datos_personales(region[:f.start() if f else 1500]))))
     precio, moneda, rotulo = _base(t)
     sena = _pct(t, r'se[ñn]a')
@@ -326,11 +331,10 @@ def parse(codigo, pag, texto, n, ref):
         'lugar': lugar, 'sena': sena, 'comision': comision, 'notes': notas,
         'url': URL.format(n) + (f'#page={pag}' if pag else ''), 'boletin': n,
     }
-    marcas = _marcas(desc)
+    marcas_region, marcas = marcas, _marcas(desc)
     trozos = ([(m.group(1) or m.group(2) or m.group(3), desc[m.end():(marcas[i + 1].start() if i + 1 < len(marcas) else len(desc))])
                for i, m in enumerate(marcas)] if len(marcas) > 1 else [(None, desc)])
-    if len(trozos) > MUCHOS_LOTES:
-        items = [_oracion(clean(d).strip(' .;:-')) for _, d in trozos]
+    if len(marcas_region) > MUCHOS_LOTES:
         resumen = f'Remate de {len(items)} lotes: ' + '; '.join(i.lower() for i in items[:6]) + '…'
         return [dict(comun, id=f'rn-{clave}-1', title=resumen, desc=resumen, cat=cat_from_text(' '.join(items)),
                      price=precio, cur=moneda, price_label=rotulo, nlots=len(items), items=items)]
