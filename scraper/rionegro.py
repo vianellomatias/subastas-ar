@@ -18,7 +18,7 @@ from .common import cat_from_text, clean, currency, iso, money, norm
 
 URL = 'https://rionegro.gov.ar/download/boletin/{}.pdf'
 INICIO = 6534      # edición de fines de octubre de 2026: desde acá se busca la primera vez
-VERSION = 2        # formato de la caché; si cambia, se vuelven a leer las ediciones
+VERSION = 3        # formato de la caché; si cambia, se vuelven a leer las ediciones
 GUARDAR_DIAS = 75  # días que se guarda el texto de cada edición
 MUCHOS_LOTES = 12  # más que esto (quiebras con cientos de lotes): un solo aviso con la lista adentro
 log = logging.getLogger('rionegro')
@@ -119,15 +119,15 @@ def seccion(pdf):
     if not m:
         return fecha, []
     desde, out = int(m.group(1)), []
-    siguiente = min([int(x) for x in re.findall(r'\.{2,}\s*(\d{1,3})\b', sumario) if int(x) > desde] or [desde + 10])
-    for i in range(desde - 1, min(siguiente, desde + 15, len(pags))):
+    # la sección termina en el título de la siguiente (el sumario también lista cada edicto: no sirve para acotarla)
+    for i in range(desde - 1, min(desde + 25, len(pags))):
         t = limpiar_pagina(pags[i].extract_text() or '', fecha)
         if i == desde - 1:
             k = re.search(r'^\s*REMATES\s*$', t, re.M)
             t = t[k.end():] if k else t
-        fin = re.search(r'^\s*(?:SECCI[ÓO]N\s+COMERCIO|ESTATUTOS\s+SOCIALES|CONTRATOS\b|DESIGNACI[ÓO]N\s+DE|ACTAS\b'
-                        r'|INSCRIPCI[ÓO]N\s+DE\s+MARTILLERO|CESI[ÓO]N\s+DE\s+CUOTAS|CONVOCATORIAS|AVISOS\s+BOLET'
-                        r'|PARTIDOS\s+POL[ÍI]TICOS)', t, re.M)
+        fin = re.search(r'^\s*(?:SECCI[ÓO]N\b|ESTATUTOS\s+SOCIALES|CONTRATOS\b|DESIGNACI[ÓO]N\s+DE|ACTAS\b|ANEXO\b'
+                        r'|INSCRIPCI[ÓO]N\s+DE\s+MARTILLERO|CESI[ÓO]N\s+DE\s+CUOTAS|CONVOCATORIAS|AVISOS\b|ACORDADAS?\b'
+                        r'|PARTIDOS\s+POL[ÍI]TICOS|LICITACIONES|CONCURSOS|SUPLEMENTO)', t, re.M)
         out.append((i + 1, t[:fin.start()] if fin else t))
         if fin:
             break
