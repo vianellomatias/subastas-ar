@@ -106,7 +106,7 @@ NOMBRE = re.compile(r'[A-ZÁÉÍÓÚ][a-záéíóúñ]+,?\s+[A-ZÁÉÍÓÚ][a-z�
 # oraciones para "Para tener en cuenta"
 NOTA = re.compile(r'se[ñn]a|comisi[oó]n|sellado|impuesto|\biva\b|domicilio|ocupad|deuda|expensa|tasas|compra en comisi'
                   r'|cesi[oó]n|exhibi|visit|saldo|plazo|contado|mejor postor|base|honorario|aporte|postor|sobres?\s+cerrados?', re.I)
-ANUNCIO = re.compile(r'comunica|(?<![Ss]e\s)hace\s+saber|autos\s+caratulados|\bJuez(?:a)?\b|proc[eé]dase|(?:rematar|subastar)\w*.{0,200}?\d{1,2}\s+de\s+[a-záéíóú]+'
+ANUNCIO = re.compile(r'\bcomunican?\b|(?<![Ss]e\s)hace\s+saber|autos\s+caratulados|\bJuez(?:a)?\b|proc[eé]dase|(?:rematar|subastar)\w*.{0,200}?\d{1,2}\s+de\s+[a-záéíóú]+'
                      r'|(?:rematar|subastar)\w*.{0,200}?\d{1,2}/\d{1,2}', re.I)
 FIRMA = re.compile(r'Publ[ií]quese|Firmado|Fdo\.|Secretari[oa]\b|Coordinador')
 LISTA = re.compile(r'\bLote\s*\d+\s*[):]|\b\d+\s*(?:ro|do|er|to)\)|^\s*\d+\)', re.I)
@@ -336,7 +336,8 @@ def parse(codigo, pag, texto, n, ref):
     f = FIN_LISTA.search(region, marcas[-1].end()) if len(marcas) > 1 else FIN_BIEN.search(region)
     if len(marcas) > MUCHOS_LOTES:   # quiebras con cientos de lotes: un solo aviso con la lista
         fin = f.start() if f else len(region)
-        items = [_oracion(clean(DOC.sub('', region[m.end():(marcas[i + 1].start() if i + 1 < len(marcas) else fin)])).strip(' .;:-'))
+        items = [_oracion(re.sub(r'\s+y$', '', clean(DOC.sub('', region[m.end():(marcas[i + 1].start() if i + 1 < len(marcas)
+                                                                                else fin)])).strip(' .;:-,')))
                  for i, m in enumerate(marcas)]
     desc = clean(INTRO.sub('', clean(sin_datos_personales(region[:f.start() if f else 1500]))))
     precio, moneda, rotulo = _base(t)
@@ -345,7 +346,8 @@ def parse(codigo, pag, texto, n, ref):
     sena = _pct(t, r'se[ñn]a') or (acto and acto.group(1).replace(',', '.') + ' %')
     comision = _pct(t, r'(?:comisi[oó]n|honorarios?)')
     zona = _zona(desc, defecto=zona_juzgado)
-    notas = _notas(sin_datos_personales(t), desc)
+    # con una lista larga, las condiciones que aparecen entre los lotes también van arriba: nadie las busca en el lote 790
+    notas = _notas(sin_datos_personales(t), '' if len(marcas) > MUCHOS_LOTES else desc)
     clave = codigo or hashlib.sha1((expte.group(1) if expte else desc[:80]).encode()).hexdigest()[:8]
     comun = {
         'src': 'rionegro', 'prov': 'Río Negro', 'zona': zona,
